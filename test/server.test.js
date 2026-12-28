@@ -35,7 +35,7 @@ test('production manifest is v3 stream-only, movie + series; original add-on ID 
   await withServer({ registry: loadRegistry(fixture) }, async base => {
     const m = await body(base, '/manifest.json');
     assert.equal(m.id, 'com.eugenio.vixsrc');
-    assert.equal(m.version, '3.0.0');
+    assert.equal(m.version, '3.0.1');
     assert.deepEqual(m.types, ['movie', 'series']);
     assert.deepEqual(m.resources, ['stream']);
     assert.deepEqual(m.catalogs, []);
@@ -116,9 +116,22 @@ test('demo has separate manifest, two catalogs, episode metadata and native vide
     const movieStream = await body(base, '/stream/movie/' + movie.metas[0].id + '.json');
     const first = await body(base, '/stream/series/' + meta.videos[0].id + '.json');
     const second = await body(base, '/stream/series/' + meta.videos[1].id + '.json');
-    assert.equal(movieStream.streams[0].url, 'https://demo.example.org/demo-media/movie.mp4');
-    assert.equal(first.streams[0].url, 'https://demo.example.org/demo-media/episode-1.mp4');
-    assert.equal(second.streams[0].url, 'https://demo.example.org/demo-media/episode-2.mp4');
+    assert.deepEqual(movieStream.streams.map(s => s.url), [
+      'https://demo.example.org/demo-media/hls/movie/index.m3u8',
+      'https://demo.example.org/demo-media/movie.mp4',
+    ]);
+    assert.deepEqual(first.streams.map(s => s.url), [
+      'https://demo.example.org/demo-media/hls/episode-1/index.m3u8',
+      'https://demo.example.org/demo-media/episode-1.mp4',
+    ]);
+    assert.deepEqual(second.streams.map(s => s.url), [
+      'https://demo.example.org/demo-media/hls/episode-2/index.m3u8',
+      'https://demo.example.org/demo-media/episode-2.mp4',
+    ]);
+    assert.equal(first.streams[0].behaviorHints.bingeGroup, second.streams[0].behaviorHints.bingeGroup);
+    assert.equal(first.streams[1].behaviorHints.bingeGroup, second.streams[1].behaviorHints.bingeGroup);
+    assert.notEqual(first.streams[0].behaviorHints.bingeGroup, first.streams[1].behaviorHints.bingeGroup);
+    assert.ok([...movieStream.streams, ...first.streams, ...second.streams].every(s => !Object.hasOwn(s, 'externalUrl')));
     assert.deepEqual(await body(base, '/stream/movie/tt90000001.json'), { streams: [] });
   });
 });
@@ -151,10 +164,65 @@ test('public demo MP4 supports HEAD, HTTP Range and suffix seeks; no arbitrary p
 
 test('health endpoint, CORS preflight and HTTP methods', async () => {
   await withServer({}, async base => {
-    assert.deepEqual(await body(base, '/healthz'), { ok: true, version: '3.0.0', mode: 'production' });
+    assert.deepEqual(await body(base, '/healthz'), { ok: true, version: '3.0.1', mode: 'production' });
     const options = await fetch(base + '/manifest.json', { method: 'OPTIONS' });
     assert.equal(options.status, 204);
     assert.equal(options.headers.get('access-control-allow-origin'), '*');
     assert.equal((await fetch(base + '/manifest.json', { method: 'POST' })).status, 405);
+  });
+});
+
+test('HLS VOD playlists are served with correct MIME and contain five 15-second independent segments', async () => {
+  await withServer({ demo: true }, async base => {
+    for (const asset of ['movie', 'episode-1', 'episode-2']) {
+      const prefix = base + '/demo-media/hls/' + asset + '/';
+      const response = await fetch(prefix + 'index.m3u8');
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'application/vnd.apple.mpegurl');
+      assert.equal(response.headers.get('access-control-allow-origin'), '*');
+      const playlist = await response.text();
+      assert.ok(playlist.startsWith('#EXTM3U'));
+      assert.ok(playlist.includes('#EXT-X-PLAYLIST-TYPE:VOD'));
+      assert.ok(playlist.includes('#EXT-X-INDEPENDENT-SEGMENTS'));
+      assert.ok(playlist.trim().endsWith('#EXT-X-ENDLIST'));
+      const durations = [...playlist.matchAll(/#EXTINF:([0-9.]+),/g)].map(m => Number(m[1]));
+      assert.deepEqual(durations, [15, 15, 15, 15, 15]);
+      const segments = playlist.split('\n').filter(line => /^segment-\d{2}\.ts$/.test(line));
+      assert.equal(segments.length, 5);
+      for (const segment of segments) {
+        const res = await fetch(prefix + segment);
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get('content-type'), 'video/mp2t');
+        assert.equal(res.headers.get('access-control-allow-origin'), '*');
+        const bytes = Buffer.from(await res.arrayBuffer());
+        assert.equal(bytes.length % 188, 0);
+        assert.equal(bytes[0], 0x47); // MPEG-TS sync byte
+        assert.equal(bytes[188], 0x47);
+      }
+    }
+  });
+});
+
+test('HLS transport segments support HEAD, byte-range, and disallow arbitrary filenames', async () => {
+  await withServer({ demo: true }, async base => {
+    const prefix = base + '/demo-media/hls/movie/';
+    const head = await fetch(prefix + 'segment-00.ts', { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get('accept-ranges'), 'bytes');
+    const size = Number(head.headers.get('content-length'));
+    const res = await fetch(prefix + 'segment-00.ts', { headers: { Range: 'bytes=0-187' } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('content-range'), 'bytes 0-187/' + size);
+    assert.equal((await res.arrayBuffer()).byteLength, 188);
+    for (const suffix of ['segment-05.ts', 'index.html', '%2e%2e/%2e%2e/server.js']) {
+      assert.equal((await fetch(prefix + suffix)).status, 404);
+    }
+  });
+});
+
+test('production never exposes demo HLS assets', async () => {
+  await withServer({}, async base => {
+    assert.equal((await fetch(base + '/demo-media/hls/movie/index.m3u8')).status, 404);
+    assert.equal((await fetch(base + '/demo-media/hls/movie/segment-00.ts')).status, 404);
   });
 });

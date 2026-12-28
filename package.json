@@ -1,6 +1,6 @@
 {
   "name": "helloview-native-addon",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "private": true,
   "description": "HelloView: native Stremio playback for authorized media",
   "main": "server.js",

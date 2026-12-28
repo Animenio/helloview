@@ -8,11 +8,17 @@ const VERSION = require('./package.json').version;
 const types = ['movie', 'series'];
 const DEMO_MOVIE = 'helloview-demo:movie';
 const DEMO_SERIES = 'helloview-demo:series';
-const demoAssets = {
-  'movie.mp4': path.join(__dirname, 'demo', 'movie.mp4'),
-  'episode-1.mp4': path.join(__dirname, 'demo', 'episode-1.mp4'),
-  'episode-2.mp4': path.join(__dirname, 'demo', 'episode-2.mp4'),
-};
+// Explicit whitelist: only original demo files can be served.
+const demoAssets = Object.create(null);
+for (const asset of ['movie', 'episode-1', 'episode-2']) {
+  demoAssets[asset + '.mp4'] = { filepath: path.join(__dirname, 'demo', asset + '.mp4'), contentType: 'video/mp4' };
+  const playlist = 'hls/' + asset + '/index.m3u8';
+  demoAssets[playlist] = { filepath: path.join(__dirname, 'demo', playlist), contentType: 'application/vnd.apple.mpegurl' };
+  for (let i = 0; i < 5; i++) {
+    const segment = 'hls/' + asset + '/segment-' + String(i).padStart(2, '0') + '.ts';
+    demoAssets[segment] = { filepath: path.join(__dirname, 'demo', segment), contentType: 'video/mp2t' };
+  }
+}
 const demoVideos = [
   { id: DEMO_SERIES + ':1:1', title: 'Episodio di prova 1', season: 1, episode: 1, released: '2026-01-01T00:00:00.000Z' },
   { id: DEMO_SERIES + ':1:2', title: 'Episodio di prova 2', season: 1, episode: 2, released: '2026-01-02T00:00:00.000Z' },
@@ -86,7 +92,7 @@ function getManifest(demo) {
     version: VERSION,
     name: demo ? 'HelloView Native Demo' : 'Eugenio Native Addon',
     description: demo
-      ? 'Collaudo nativo con video sintetici originali per film ed episodi.'
+      ? 'Collaudo nativo MP4 e HLS con video sintetici originali per film ed episodi.'
       : 'Riproduzione nativa di contenuti autorizzati per film e serie TV.',
     resources: demo ? ['stream', 'catalog', 'meta'] : ['stream'],
     types,
@@ -109,14 +115,27 @@ function demoMeta(type) {
 
 function getStreams(type, id, options) {
   if (options.demo) {
-    let file;
-    if (type === 'movie' && id === DEMO_MOVIE) file = 'movie.mp4';
-    if (type === 'series' && id === DEMO_SERIES + ':1:1') file = 'episode-1.mp4';
-    if (type === 'series' && id === DEMO_SERIES + ':1:2') file = 'episode-2.mp4';
-    if (!file) return { streams: [] };
-    const stream = { name: 'HelloView Native Demo', description: 'MP4 originale · 75 s · senza audio', url: options.base + '/demo-media/' + file };
-    if (type === 'series') stream.behaviorHints = { bingeGroup: 'helloview-demo:series' };
-    return { streams: [stream] };
+    let asset;
+    if (type === 'movie' && id === DEMO_MOVIE) asset = 'movie';
+    if (type === 'series' && id === DEMO_SERIES + ':1:1') asset = 'episode-1';
+    if (type === 'series' && id === DEMO_SERIES + ':1:2') asset = 'episode-2';
+    if (!asset) return { streams: [] };
+    const hls = {
+      name: 'HelloView Native Demo — HLS',
+      description: 'HLS VOD originale · 75 s · H.264 / AAC silenzioso',
+      url: options.base + '/demo-media/hls/' + asset + '/index.m3u8',
+    };
+    const mp4 = {
+      name: 'HelloView Native Demo — MP4',
+      description: 'MP4 originale · 75 s · senza audio',
+      url: options.base + '/demo-media/' + asset + '.mp4',
+    };
+    if (type === 'series') {
+      // Preserve the selected transport for the next episode.
+      hls.behaviorHints = { bingeGroup: 'helloview-demo:series:hls' };
+      mp4.behaviorHints = { bingeGroup: 'helloview-demo:series:mp4' };
+    }
+    return { streams: [hls, mp4] };
   }
   if (!validId(type, id)) return { streams: [] };
   return { streams: options.registry.get(type + '|' + id) || [] };
@@ -135,10 +154,10 @@ function json(res, status, value, head = false) {
   res.end(head ? undefined : body);
 }
 
-function sendDemoMedia(req, res, filepath) {
+function sendDemoMedia(req, res, { filepath, contentType }) {
   const size = fs.statSync(filepath).size;
   const range = req.headers.range;
-  const headers = { ...cors, 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=3600' };
+  const headers = { ...cors, 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=3600' };
   let start = 0, end = size - 1, status = 200;
   if (range) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(range);
@@ -183,7 +202,7 @@ function createServer({ registry = new Map(), demo = false, publicBase = '' } = 
   const configuredOrigin = publicBase ? normalizeBase(publicBase) : '';
   if (demo) {
     for (const asset of Object.values(demoAssets)) {
-      if (!fs.existsSync(asset)) throw new Error('File demo mancante');
+      if (!fs.existsSync(asset.filepath)) throw new Error('File demo mancante');
     }
   }
   const server = http.createServer((req, res) => {

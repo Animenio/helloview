@@ -1,4 +1,4 @@
-# HelloView Native 3.0
+# HelloView Native 3.0.1
 
 Addon Stremio per riprodurre **contenuti autorizzati** direttamente nel player integrato, senza browser esterno. Supporta film e singoli episodi, con risposte native `streams[].url` per video HTTPS MP4/HLS; la compatibilità HLS dipende dal client.
 
@@ -30,13 +30,13 @@ npm start
 
 Installa in Stremio `http://localhost:7000/manifest.json` sullo stesso dispositivo. La demo ha ID autonomo `com.eugenio.helloview.native.demo` e cataloghi "HelloView Native — Film" e "HelloView Native — Serie TV", senza sovrascrivere l'addon precedente.
 
-Le tre clip originali create per il collaudo sono MP4/H.264, 320×180, 75 secondi, senza audio. Contengono un timer visibile e supportano richieste HTTP Range per verificare seek. Per un server remoto imposta `PUBLIC_BASE_URL` con l'origine HTTPS del servizio; su Render viene utilizzata automaticamente `RENDER_EXTERNAL_URL` se presente.
+Le tre clip originali create per il collaudo sono MP4/H.264, 320×180, 75 secondi, senza audio. In 3.0.1 sono disponibili anche come **HLS VOD** (H.264 + AAC silenzioso, MPEG-TS, 5 segmenti indipendenti da 15 secondi, playlist M3U8 con MIME dedicato). Ogni film/episodio ha due sorgenti visibili, HLS e MP4, con gruppi di riproduzione separati per mantenere il trasporto scelto nella serie. Le clip contengono un timer visibile e supportano richieste HTTP Range per verificare seek. Per rigenerare le playlist a partire dai file originali: `bash scripts/generate-hls.sh` (richiede FFmpeg). Per un server remoto imposta `PUBLIC_BASE_URL` con l'origine HTTPS del servizio; su Render viene utilizzata automaticamente `RENDER_EXTERNAL_URL` se presente.
 
 Checklist manuale client (non sostituita dai test automatici):
-1. Aprire il film di prova, selezionare la sorgente e verificare l'apertura del player nativo senza browser.
+1. Aprire il film di prova, selezionare **HelloView Native Demo — HLS** e verificare l'apertura del player nativo senza browser.
 2. Avanzare al secondo 45 e verificare il corretto seek.
 3. Guardare fino a circa 00:45, uscire e controllare il comportamento di "Continua a guardare" alla riapertura.
-4. Aprire la serie, riprodurre i due episodi distinti e verificare la selezione del successivo.
+4. Aprire la serie, riprodurre i due episodi distinti in HLS e verificare la transizione automatica al successivo, sempre in HLS. Eseguire anche un controllo di regressione selezionando MP4.
 5. Ripetere sul client desktop e sul client TV/mobile di interesse.
 
 L'addon restituisce ID stabili e URL distinti per episodio; il salvataggio del progresso e le funzionalità del player dipendono da Stremio, dal client e dall'account. Non vengono memorizzati dati personali nell'addon.
@@ -78,10 +78,10 @@ Il manifest HTTPS di staging permette di installare l'addon demo. In produzione,
 
 - `GET /manifest.json`: manifest Stremio.
 - `GET /stream/{movie|series}/{id}.json`: fonti native dirette.
-- Solo demo: cataloghi, metadati dei video e media MP4 con Range.
+- Solo demo: cataloghi, metadati dei video, media MP4 e HLS con Range; `/demo-media/hls/{movie|episode-1|episode-2}/index.m3u8` serve playlist VOD e relativi segmenti TS. In produzione queste risorse non sono accessibili.
 - `GET /healthz`: stato e versione senza dati sensibili.
 - CORS e convalida rigida di ID e configurazione.
 
-`npm test`: 9 test di integrazione HTTP e validazione, senza richieste a servizi video esterni. Il test copre manifest, film, episodi, IMDb/TMDB, ID errati, configurazione non valida, cataloghi demo, Range e preflight.
+`npm test`: 12 test di integrazione HTTP e validazione, senza richieste a servizi video esterni. Il test copre manifest, film, episodi, IMDb/TMDB, ID errati, configurazione non valida, cataloghi demo, Range e preflight, playlist HLS VOD, segmenti MPEG-TS e isolamento delle risorse HLS dalla modalità produzione.
 
 Riferimento: [Stremio Addon Protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md) e [Stream Object](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/stream.md).
