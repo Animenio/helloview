@@ -4,7 +4,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const VERSION = require('./package.json').version;
-const { validId, loadHlsProviders, createDemoProvider, mergeStreams, DEMO_MOVIE, DEMO_SERIES } = require('./lib/hls-providers');
+const { validId, loadHlsProviders, mergeStreams, DEMO_MOVIE, DEMO_SERIES } = require('./lib/hls-providers');
+const { loadDynamicProviders, createDynamicDemoProvider } = require('./lib/dynamic-hls');
 
 const types = ['movie', 'series'];
 // Explicit whitelist: only original demo files can be served.
@@ -81,9 +82,26 @@ function configFromEnv(env) {
   let providerConfigs;
   try { providerConfigs = JSON.parse(providersRaw); }
   catch { throw new Error('Configurazione provider HLS: JSON non valido'); }
+  if (env.AUTHORIZED_DYNAMIC_HLS_JSON && env.AUTHORIZED_DYNAMIC_HLS_FILE) {
+    throw new Error('Specificare solo AUTHORIZED_DYNAMIC_HLS_JSON oppure AUTHORIZED_DYNAMIC_HLS_FILE');
+  }
+  let dynamicRaw = env.AUTHORIZED_DYNAMIC_HLS_JSON || '[]';
+  if (env.AUTHORIZED_DYNAMIC_HLS_FILE) {
+    try { dynamicRaw = fs.readFileSync(env.AUTHORIZED_DYNAMIC_HLS_FILE, 'utf8'); }
+    catch { throw new Error('File configurazione provider dinamici non leggibile'); }
+  }
+  let dynamicConfigs;
+  try { dynamicConfigs = JSON.parse(dynamicRaw); }
+  catch { throw new Error('Configurazione provider dinamici: JSON non valido'); }
+  const providers = loadHlsProviders(providerConfigs);
+  const dynamicProviders = loadDynamicProviders(dynamicConfigs, { env });
+  if (dynamicProviders.some(p => providers.some(s => s.id === p.id))) {
+    throw new Error('ID duplicato tra provider HLS statici e dinamici');
+  }
   return {
     registry: loadRegistry(sources),
-    providers: loadHlsProviders(providerConfigs),
+    providers,
+    dynamicProviders,
     demo: env.ENABLE_DEMO === 'true',
     publicBase: env.PUBLIC_BASE_URL || env.RENDER_EXTERNAL_URL || '',
   };
@@ -95,7 +113,7 @@ function getManifest(demo) {
     version: VERSION,
     name: demo ? 'HelloView Native Demo' : 'Eugenio Native Addon',
     description: demo
-      ? 'Collaudo nativo MP4 e HLS VOD tramite modulo provider, con video sintetici originali.'
+      ? 'Collaudo nativo MP4 e HLS VOD tramite resolver dinamico, con video sintetici originali.'
       : 'Riproduzione nativa di contenuti autorizzati per film e serie TV.',
     resources: demo ? ['stream', 'catalog', 'meta'] : ['stream'],
     types,
@@ -116,14 +134,14 @@ function demoMeta(type) {
   };
 }
 
-function getStreams(type, id, options) {
+async function getStreams(type, id, options) {
   if (options.demo) {
     let asset;
     if (type === 'movie' && id === DEMO_MOVIE) asset = 'movie';
     if (type === 'series' && id === DEMO_SERIES + ':1:1') asset = 'episode-1';
     if (type === 'series' && id === DEMO_SERIES + ':1:2') asset = 'episode-2';
     if (!asset) return { streams: [] };
-    const [hls] = createDemoProvider(options.base).resolve(type, id);
+    const hls = await (options.demoProvider || createDynamicDemoProvider(options.base)).resolve(type, id);
     const mp4 = {
       name: 'HelloView Native Demo — MP4',
       description: 'MP4 originale · 75 s · senza audio',
@@ -133,11 +151,13 @@ function getStreams(type, id, options) {
       // Preserve the selected transport for the next episode.
       mp4.behaviorHints = { bingeGroup: 'helloview-demo:series:mp4' };
     }
-    return { streams: [hls, mp4] };
+    return { streams: [...hls, mp4] };
   }
   if (!validId(type, id)) return { streams: [] };
   const nativeProviders = (options.providers || []).map(provider => provider.resolve(type, id));
-  return { streams: mergeStreams(...nativeProviders, options.registry.get(type + '|' + id) || []) };
+  const dynamicResults = await Promise.allSettled((options.dynamicProviders || []).map(async provider => provider.resolve(type, id)));
+  const dynamicStreams = dynamicResults.filter(result => result.status === 'fulfilled').map(result => result.value);
+  return { streams: mergeStreams(...dynamicStreams, ...nativeProviders, options.registry.get(type + '|' + id) || []) };
 }
 
 const cors = {
@@ -196,7 +216,7 @@ function normalizeBase(value, port) {
   return url.origin;
 }
 
-function createServer({ registry = new Map(), providers = [], demo = false, publicBase = '' } = {}) {
+function createServer({ registry = new Map(), providers = [], dynamicProviders = [], demo = false, publicBase = '' } = {}) {
   const manifest = getManifest(demo);
   const configuredOrigin = publicBase ? normalizeBase(publicBase) : '';
   if (demo) {
@@ -204,7 +224,8 @@ function createServer({ registry = new Map(), providers = [], demo = false, publ
       if (!fs.existsSync(asset.filepath)) throw new Error('File demo mancante');
     }
   }
-  const server = http.createServer((req, res) => {
+  let demoProvider;
+  const server = http.createServer(async (req, res) => {
     const head = req.method === 'HEAD';
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cors);
@@ -229,7 +250,10 @@ function createServer({ registry = new Map(), providers = [], demo = false, publ
       try { id = decodeURIComponent(encodedId); } catch { return json(res, 400, { error: 'invalid_id' }, head); }
 
       if (resource === 'stream') {
-        return json(res, 200, getStreams(type, id, { registry, providers, demo, base: configuredOrigin || normalizeBase('', server.address().port) }), head);
+        const base = configuredOrigin || normalizeBase('', server.address().port);
+        if (demo && !demoProvider) demoProvider = createDynamicDemoProvider(base);
+        const result = await getStreams(type, id, { registry, providers, dynamicProviders, demo, demoProvider, base });
+        return json(res, 200, result, head);
       }
       if (!demo) return json(res, 404, { error: 'not_found' }, head);
       if (resource === 'catalog') {
@@ -257,10 +281,10 @@ if (require.main === module) {
     const port = Number(process.env.PORT || 7000);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT non valida');
     const server = createServer(config);
-    server.listen(port, '0.0.0.0', () => console.log('[startup] HelloView ' + VERSION + ' listening on port ' + port + ' (' + (config.demo ? 'demo' : 'production') + ', ' + config.registry.size + ' registered media IDs, ' + config.providers.length + ' configured HLS providers)'));
+    server.listen(port, '0.0.0.0', () => console.log('[startup] HelloView ' + VERSION + ' listening on port ' + port + ' (' + (config.demo ? 'demo' : 'production') + ', ' + config.registry.size + ' registered media IDs, ' + (config.providers.length + config.dynamicProviders.length) + ' configured HLS providers)'));
   } catch (error) {
     console.error('[startup] ' + error.message);
     process.exitCode = 1;
   }
 }
-module.exports = { createServer, getManifest, validId, loadRegistry, configFromEnv, getStreams, loadHlsProviders };
+module.exports = { createServer, getManifest, validId, loadRegistry, configFromEnv, getStreams, loadHlsProviders, loadDynamicProviders };
