@@ -35,7 +35,7 @@ test('production manifest is v3 stream-only, movie + series; original add-on ID 
   await withServer({ registry: loadRegistry(fixture) }, async base => {
     const m = await body(base, '/manifest.json');
     assert.equal(m.id, 'com.eugenio.vixsrc');
-    assert.equal(m.version, '3.0.1');
+    assert.equal(m.version, '3.1.0');
     assert.deepEqual(m.types, ['movie', 'series']);
     assert.deepEqual(m.resources, ['stream']);
     assert.deepEqual(m.catalogs, []);
@@ -164,7 +164,7 @@ test('public demo MP4 supports HEAD, HTTP Range and suffix seeks; no arbitrary p
 
 test('health endpoint, CORS preflight and HTTP methods', async () => {
   await withServer({}, async base => {
-    assert.deepEqual(await body(base, '/healthz'), { ok: true, version: '3.0.1', mode: 'production' });
+    assert.deepEqual(await body(base, '/healthz'), { ok: true, version: '3.1.0', mode: 'production' });
     const options = await fetch(base + '/manifest.json', { method: 'OPTIONS' });
     assert.equal(options.status, 204);
     assert.equal(options.headers.get('access-control-allow-origin'), '*');

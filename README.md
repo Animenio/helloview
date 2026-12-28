@@ -1,8 +1,8 @@
-# HelloView Native 3.0.1
+# HelloView Native 3.1.0
 
 Addon Stremio per riprodurre **contenuti autorizzati** direttamente nel player integrato, senza browser esterno. Supporta film e singoli episodi, con risposte native `streams[].url` per video HTTPS MP4/HLS; la compatibilità HLS dipende dal client.
 
-La versione precedente puntava a pagine web tramite `externalUrl`. Non è possibile convertire una pagina HTML in un video semplicemente cambiando la proprietà. La versione 3.0 non include scraping, estrazione di player terzi, proxy di contenuti o meccanismi di aggiramento delle protezioni. Occorre disporre di link video diretti che si è autorizzati a distribuire.
+La versione precedente puntava a pagine web tramite `externalUrl`. Non è possibile convertire una pagina HTML in un video semplicemente cambiando la proprietà. La versione 3.1 non include scraping, estrazione di player terzi, proxy di contenuti o meccanismi di aggiramento delle protezioni. Occorre disporre di link video diretti che si è autorizzati a distribuire.
 
 ## Avvio
 
@@ -30,7 +30,7 @@ npm start
 
 Installa in Stremio `http://localhost:7000/manifest.json` sullo stesso dispositivo. La demo ha ID autonomo `com.eugenio.helloview.native.demo` e cataloghi "HelloView Native — Film" e "HelloView Native — Serie TV", senza sovrascrivere l'addon precedente.
 
-Le tre clip originali create per il collaudo sono MP4/H.264, 320×180, 75 secondi, senza audio. In 3.0.1 sono disponibili anche come **HLS VOD** (H.264 + AAC silenzioso, MPEG-TS, 5 segmenti indipendenti da 15 secondi, playlist M3U8 con MIME dedicato). Ogni film/episodio ha due sorgenti visibili, HLS e MP4, con gruppi di riproduzione separati per mantenere il trasporto scelto nella serie. Le clip contengono un timer visibile e supportano richieste HTTP Range per verificare seek. Per rigenerare le playlist a partire dai file originali: `bash scripts/generate-hls.sh` (richiede FFmpeg). Per un server remoto imposta `PUBLIC_BASE_URL` con l'origine HTTPS del servizio; su Render viene utilizzata automaticamente `RENDER_EXTERNAL_URL` se presente.
+La 3.1 usa lo stesso modulo provider HLS per la demo e le sorgenti autorizzate, mantenendo identificatori, URL e gruppi di riproduzione della 3.0.1. Le tre clip originali create per il collaudo sono MP4/H.264, 320×180, 75 secondi, senza audio. In 3.0.1 sono disponibili anche come **HLS VOD** (H.264 + AAC silenzioso, MPEG-TS, 5 segmenti indipendenti da 15 secondi, playlist M3U8 con MIME dedicato). Ogni film/episodio ha due sorgenti visibili, HLS e MP4, con gruppi di riproduzione separati per mantenere il trasporto scelto nella serie. Le clip contengono un timer visibile e supportano richieste HTTP Range per verificare seek. Per rigenerare le playlist a partire dai file originali: `bash scripts/generate-hls.sh` (richiede FFmpeg). Per un server remoto imposta `PUBLIC_BASE_URL` con l'origine HTTPS del servizio; su Render viene utilizzata automaticamente `RENDER_EXTERNAL_URL` se presente.
 
 Checklist manuale client (non sostituita dai test automatici):
 1. Aprire il film di prova, selezionare **HelloView Native Demo — HLS** e verificare l'apertura del player nativo senza browser.
@@ -63,6 +63,54 @@ Supporta anche `tmdb:123` per un film oppure `tmdb:123:1:2` per un episodio. Spe
 
 **Sicurezza:** gli endpoint dell'addon sono pubblici. Non includere URL con credenziali, token riservati o collegamenti privati a contenuti senza un'apposita architettura di autorizzazione. La chiave TMDB presente nella cronologia della versione precedente va revocata/rigenerata dal titolare.
 
+### Modulo provider HLS (3.1)
+
+Il modulo `lib/hls-providers.js` risolve film ed episodi da un inventario di playlist HLS **dirette, pubbliche e autorizzate**, senza scraping né richieste di rete dal server. Non costituisce un'integrazione con VixSrc e non estrae link da player. È utilizzato anche dalla demo; la modalità demo ignora ogni sorgente esterna configurata.
+
+Oltre alla configurazione legacy, puoi impostare **una sola** tra:
+- `AUTHORIZED_HLS_PROVIDERS_JSON`: array JSON di provider.
+- `AUTHORIZED_HLS_PROVIDERS_FILE`: file JSON equivalente (es. `authorized-hls-providers.json`, escluso da Git).
+
+Esempio puramente illustrativo, con dominio e ID fittizi:
+
+```json
+[
+  {
+    "id": "my-studio",
+    "name": "My Studio",
+    "origins": ["https://media.example.org"],
+    "streams": [
+      {
+        "type": "movie",
+        "id": "tt90000001",
+        "url": "https://media.example.org/movie/master.m3u8"
+      },
+      {
+        "type": "series",
+        "id": "tmdb:900002:1:1",
+        "url": "https://media.example.org/series/e01/master.m3u8",
+        "rendition": "1080p",
+        "subtitles": [
+          { "id": "italian", "lang": "ita", "url": "https://media.example.org/series/e01/it.vtt" }
+        ]
+      },
+      {
+        "type": "series",
+        "id": "tmdb:900002:1:2",
+        "url": "https://media.example.org/series/e02/master.m3u8",
+        "rendition": "1080p"
+      }
+    ]
+  }
+]
+```
+
+- **Compatibilità:** le sorgenti HLS dei provider precedono quelle legacy; URL duplicati vengono eliminati. Il vecchio registro MP4/HLS resta supportato e gli ID sconosciuti non hanno fallback.
+- **Autoplay:** gruppo di riproduzione stabile per provider, serie e rendition; per più qualità usa rendition distinte (default `auto`). L'eventuale selezione adattiva di qualità/audio nella master playlist è gestita dal client Stremio.
+- **Sicurezza:** gli URL devono appartenere esattamente a una delle origini HTTPS dichiarate, terminare in `.m3u8` (o `.vtt`/`.srt` per sottotitoli), senza credenziali, query o frammenti. Il modulo non inoltra header, non fa proxy, non effettua richieste upstream e non accetta URL dall'utente via HTTP. La configurazione è validata all'avvio, non prova l'effettiva disponibilità dei media.
+- **Prerequisito:** il titolare del provider deve consentire la distribuzione e l'uso dei link diretti da Stremio; il server dei media deve servire playlist e segmenti accessibili al client, con MIME/CORS e autorizzazione appropriati. Non pubblicare link privati. Per una futura API ufficiale dinamica occorrerà un adattatore dedicato basato sul suo contratto documentato.
+- I sottotitoli configurati sono restituiti come oggetti Stremio; audio, sottotitoli, adattamento di qualità e ripresa effettiva dipendono dal client e dalla sorgente. Le clip sintetiche attuali non collaudano qualità adattiva, dialoghi o sottotitoli reali.
+
 ## Render: staging prima del deploy
 
 La versione 2 rimane online fino al collaudo e alla configurazione effettiva delle sorgenti autorizzate.
@@ -82,6 +130,6 @@ Il manifest HTTPS di staging permette di installare l'addon demo. In produzione,
 - `GET /healthz`: stato e versione senza dati sensibili.
 - CORS e convalida rigida di ID e configurazione.
 
-`npm test`: 12 test di integrazione HTTP e validazione, senza richieste a servizi video esterni. Il test copre manifest, film, episodi, IMDb/TMDB, ID errati, configurazione non valida, cataloghi demo, Range e preflight, playlist HLS VOD, segmenti MPEG-TS e isolamento delle risorse HLS dalla modalità produzione.
+`npm test`: 20 test di integrazione HTTP e validazione, senza richieste a servizi video esterni. Il test copre manifest, film, episodi, IMDb/TMDB, ID errati, configurazione non valida, cataloghi demo, Range e preflight, playlist HLS VOD, segmenti MPEG-TS e isolamento delle risorse HLS dalla modalità produzione; verifica anche risoluzione provider, precedenza/deduplica, gruppi per qualità e serie, sottotitoli, configuration JSON/file e rifiuto di origini non autorizzate.
 
 Riferimento: [Stremio Addon Protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md) e [Stream Object](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/stream.md).
