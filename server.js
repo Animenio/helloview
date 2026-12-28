@@ -1,101 +1,248 @@
-const { addonBuilder, serveHTTP } = require('stremio-addon-sdk');
+'use strict';
 
-const PORT = process.env.PORT || 7000;
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const VERSION = require('./package.json').version;
 
-// La tua Chiave API v3 di TMDB
-const TMDB_API_KEY = '8fb300665dd3bffe6ec5b08df4d68ed7';
-
-const manifest = {
-  id: 'com.eugenio.vixsrc',
-  version: '2.0.0',
-  name: 'Eugenio VixSrc Addon',
-  description: 'Guarda film e serie tramite VixSrc API con supporto TMDB',
-  resources: ['stream'],
-  types: ['movie', 'series'],
-  idPrefixes: ['tt', 'tmdb:'],
-  catalogs: []
+const types = ['movie', 'series'];
+const DEMO_MOVIE = 'helloview-demo:movie';
+const DEMO_SERIES = 'helloview-demo:series';
+const demoAssets = {
+  'movie.mp4': path.join(__dirname, 'demo', 'movie.mp4'),
+  'episode-1.mp4': path.join(__dirname, 'demo', 'episode-1.mp4'),
+  'episode-2.mp4': path.join(__dirname, 'demo', 'episode-2.mp4'),
 };
+const demoVideos = [
+  { id: DEMO_SERIES + ':1:1', title: 'Episodio di prova 1', season: 1, episode: 1, released: '2026-01-01T00:00:00.000Z' },
+  { id: DEMO_SERIES + ':1:2', title: 'Episodio di prova 2', season: 1, episode: 2, released: '2026-01-02T00:00:00.000Z' },
+];
 
-/**
- * Converte l'ID IMDb (tt...) in ID TMDB numerico.
- * Richiesto da VixSrc per il corretto funzionamento dei link.
- */
-async function convertImdbToTmdb(imdbId, type) {
-  if (!TMDB_API_KEY) {
-    console.error("[TMDB] Errore: Chiave API mancante nel codice.");
-    return null;
-  }
-
-  try {
-    const url = `https://api.themoviedb.org/3/find/${imdbId}?api_key=${TMDB_API_KEY}&external_source=imdb_id`;
-    const response = await fetch(url);
-    const data = await response.json();
-
-    if (type === 'movie' && data.movie_results && data.movie_results.length > 0) {
-      return data.movie_results[0].id;
-    } else if (type === 'series' && data.tv_results && data.tv_results.length > 0) {
-      return data.tv_results[0].id;
-    }
-  } catch (error) {
-    console.error("[TMDB] Errore durante la conversione ID:", error.message);
-  }
-  return null;
+function validId(type, id) {
+  if (typeof id !== 'string') return false;
+  const base = '(?:tt[0-9]+|tmdb:[1-9][0-9]*)';
+  if (type === 'movie') return new RegExp('^' + base + '$').test(id);
+  if (type === 'series') return new RegExp('^' + base + ':(?:0|[1-9][0-9]*):[1-9][0-9]*$').test(id);
+  return false;
 }
 
-const builder = new addonBuilder(manifest);
-
-builder.defineStreamHandler(async (args) => {
-  const type = args.type;
-  const fullId = args.id;
-  
-  console.log(`[stream] Richiesta: type=${type} id=${fullId}`);
-
-  if (!fullId) return { streams: [] };
-
-  let tmdbId = null;
-  let season = null;
-  let episode = null;
-
-  const parts = fullId.split(':');
-  const baseId = parts[0]; 
-
-  // 1. Gestione ID nativi TMDB (se presenti)
-  if (fullId.startsWith('tmdb:')) {
-    tmdbId = parts[1];
-    if (type === 'series') {
-      season = parts[2];
-      episode = parts[3];
-    }
-  } 
-  // 2. Gestione ID IMDb (conversione automatica)
-  else if (fullId.startsWith('tt')) {
-    tmdbId = await convertImdbToTmdb(baseId, type);
-    if (type === 'series') {
-      season = parts[1];
-      episode = parts[2];
-    }
+function sourceUrl(raw) {
+  if (typeof raw !== 'string') throw new Error('URL mancante');
+  const url = new URL(raw);
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
+    throw new Error('Ogni sorgente deve usare HTTPS, senza credenziali incorporate o frammenti');
   }
-
-  if (!tmdbId) {
-    console.log(`[stream] Impossibile trovare ID TMDB per ${baseId}`);
-    return { streams: [] };
+  if (!/\.(mp4|m3u8)$/i.test(url.pathname)) {
+    throw new Error('Serve un URL diretto MP4 o HLS (.m3u8), non una pagina HTML');
   }
+  return url.href;
+}
 
-  // Costruzione URL VixSrc
-  let streamUrl = (type === 'series') 
-    ? `https://vixsrc.to/tv/${tmdbId}/${season}/${episode}?lang=it`
-    : `https://vixsrc.to/movie/${tmdbId}?lang=it`;
+function loadRegistry(entries) {
+  if (!Array.isArray(entries)) throw new Error('La configurazione deve essere un array JSON');
+  const registry = new Map();
+  entries.forEach((entry, index) => {
+    try {
+      if (!entry || !validId(entry.type, entry.id)) throw new Error('Tipo o ID non valido');
+      const stream = {
+        name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : 'HelloView Native',
+        description: typeof entry.description === 'string' && entry.description.trim() ? entry.description.trim() : 'Riproduzione nel player Stremio',
+        url: sourceUrl(entry.url),
+      };
+      if (entry.type === 'series' && typeof entry.bingeGroup === 'string' && entry.bingeGroup.trim()) {
+        stream.behaviorHints = { bingeGroup: 'helloview:' + entry.bingeGroup.trim() };
+      }
+      const key = entry.type + '|' + entry.id;
+      const streams = registry.get(key) || [];
+      if (!streams.some(s => s.url === stream.url)) streams.push(stream);
+      registry.set(key, streams);
+    } catch (error) {
+      // Do not leak URL tokens or supplied configuration into logs.
+      throw new Error('Configurazione sorgente #' + (index + 1) + ' non valida: ' + (error instanceof TypeError ? 'URL non valido' : error.message));
+    }
+  });
+  return registry;
+}
 
+function configFromEnv(env) {
+  if (env.AUTHORIZED_STREAMS_JSON && env.AUTHORIZED_STREAMS_FILE) {
+    throw new Error('Specificare solo AUTHORIZED_STREAMS_JSON oppure AUTHORIZED_STREAMS_FILE');
+  }
+  let raw = '[]';
+  if (env.AUTHORIZED_STREAMS_JSON) raw = env.AUTHORIZED_STREAMS_JSON;
+  if (env.AUTHORIZED_STREAMS_FILE) raw = fs.readFileSync(env.AUTHORIZED_STREAMS_FILE, 'utf8');
+  let sources;
+  try { sources = JSON.parse(raw); } catch { throw new Error('Configurazione sorgenti: JSON non valido'); }
   return {
-    streams: [{
-      name: 'VixSrc (IT)',
-      title: 'Riproduci nel browser tramite VixSrc',
-      externalUrl: streamUrl
-    }]
+    registry: loadRegistry(sources),
+    demo: env.ENABLE_DEMO === 'true',
+    publicBase: env.PUBLIC_BASE_URL || env.RENDER_EXTERNAL_URL || '',
   };
-});
+}
 
-serveHTTP(builder.getInterface(), { port: PORT });
+function getManifest(demo) {
+  return {
+    id: demo ? 'com.eugenio.helloview.native.demo' : 'com.eugenio.vixsrc',
+    version: VERSION,
+    name: demo ? 'HelloView Native Demo' : 'Eugenio Native Addon',
+    description: demo
+      ? 'Collaudo nativo con video sintetici originali per film ed episodi.'
+      : 'Riproduzione nativa di contenuti autorizzati per film e serie TV.',
+    resources: demo ? ['stream', 'catalog', 'meta'] : ['stream'],
+    types,
+    idPrefixes: demo ? ['helloview-demo:'] : ['tt', 'tmdb:'],
+    catalogs: demo ? [
+      { type: 'movie', id: 'native_demo_movies', name: 'HelloView Native — Film' },
+      { type: 'series', id: 'native_demo_series', name: 'HelloView Native — Serie TV' },
+    ] : [],
+  };
+}
 
-console.log(`[startup] Addon avviato sulla porta ${PORT}`);
-console.log(`[startup] URL Manifest: http://localhost:${PORT}/manifest.json`);
+function demoMeta(type) {
+  if (type === 'movie') return {
+    id: DEMO_MOVIE, type, name: 'Film di prova HelloView', description: 'Video sintetico di 75 secondi, senza audio; test di seek e ripresa.',
+  };
+  return {
+    id: DEMO_SERIES, type, name: 'Serie di prova HelloView', description: 'Due episodi sintetici per collaudare la riproduzione nativa.', videos: demoVideos,
+  };
+}
+
+function getStreams(type, id, options) {
+  if (options.demo) {
+    let file;
+    if (type === 'movie' && id === DEMO_MOVIE) file = 'movie.mp4';
+    if (type === 'series' && id === DEMO_SERIES + ':1:1') file = 'episode-1.mp4';
+    if (type === 'series' && id === DEMO_SERIES + ':1:2') file = 'episode-2.mp4';
+    if (!file) return { streams: [] };
+    const stream = { name: 'HelloView Native Demo', description: 'MP4 originale · 75 s · senza audio', url: options.base + '/demo-media/' + file };
+    if (type === 'series') stream.behaviorHints = { bingeGroup: 'helloview-demo:series' };
+    return { streams: [stream] };
+  }
+  if (!validId(type, id)) return { streams: [] };
+  return { streams: options.registry.get(type + '|' + id) || [] };
+}
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Range, Content-Type',
+  'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Length, Content-Range',
+};
+
+function json(res, status, value, head = false) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' });
+  res.end(head ? undefined : body);
+}
+
+function sendDemoMedia(req, res, filepath) {
+  const size = fs.statSync(filepath).size;
+  const range = req.headers.range;
+  const headers = { ...cors, 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=3600' };
+  let start = 0, end = size - 1, status = 200;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    const invalid = () => {
+      res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + size, 'Content-Length': 0 });
+      res.end();
+    };
+    if (!match || (!match[1] && !match[2])) return invalid();
+    if (!match[1]) {
+      const suffix = Number(match[2]);
+      if (!Number.isSafeInteger(suffix) || suffix <= 0) return invalid();
+      start = Math.max(0, size - suffix);
+    } else {
+      start = Number(match[1]);
+      end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= size || end < start) return invalid();
+    status = 206;
+    headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
+  }
+  headers['Content-Length'] = end - start + 1;
+  res.writeHead(status, headers);
+  if (req.method === 'HEAD') return res.end();
+  const stream = fs.createReadStream(filepath, { start, end });
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
+}
+
+function normalizeBase(value, port) {
+  if (!value) return 'http://localhost:' + port;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
+    throw new Error('PUBLIC_BASE_URL deve usare HTTPS (HTTP ammesso solo in locale)');
+  }
+  if (url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error('PUBLIC_BASE_URL deve essere la sola origine');
+  return url.origin;
+}
+
+function createServer({ registry = new Map(), demo = false, publicBase = '' } = {}) {
+  const manifest = getManifest(demo);
+  const configuredOrigin = publicBase ? normalizeBase(publicBase) : '';
+  if (demo) {
+    for (const asset of Object.values(demoAssets)) {
+      if (!fs.existsSync(asset)) throw new Error('File demo mancante');
+    }
+  }
+  const server = http.createServer((req, res) => {
+    const head = req.method === 'HEAD';
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors);
+      return res.end();
+    }
+    if (!['GET', 'HEAD'].includes(req.method)) {
+      return json(res, 405, { error: 'method_not_allowed' }, head);
+    }
+    try {
+      const pathname = new URL(req.url, 'http://localhost').pathname;
+      if (pathname === '/healthz') return json(res, 200, { ok: true, version: VERSION, mode: demo ? 'demo' : 'production' }, head);
+      if (pathname === '/manifest.json') return json(res, 200, manifest, head);
+      if (demo && pathname.startsWith('/demo-media/')) {
+        const name = pathname.slice('/demo-media/'.length);
+        if (!Object.hasOwn(demoAssets, name)) return json(res, 404, { error: 'not_found' }, head);
+        return sendDemoMedia(req, res, demoAssets[name]);
+      }
+      const match = /^\/(stream|catalog|meta)\/(movie|series)\/([^/]+)\.json$/.exec(pathname);
+      if (!match) return json(res, 404, { error: 'not_found' }, head);
+      const [, resource, type, encodedId] = match;
+      let id;
+      try { id = decodeURIComponent(encodedId); } catch { return json(res, 400, { error: 'invalid_id' }, head); }
+
+      if (resource === 'stream') {
+        return json(res, 200, getStreams(type, id, { registry, demo, base: configuredOrigin || normalizeBase('', server.address().port) }), head);
+      }
+      if (!demo) return json(res, 404, { error: 'not_found' }, head);
+      if (resource === 'catalog') {
+        const expected = type === 'movie' ? 'native_demo_movies' : 'native_demo_series';
+        const meta = demoMeta(type);
+        delete meta.videos;
+        return json(res, 200, { metas: id === expected ? [meta] : [] }, head);
+      }
+      if (resource === 'meta') {
+        const meta = demoMeta(type);
+        return json(res, 200, { meta: id === meta.id ? meta : null }, head);
+      }
+      return json(res, 404, { error: 'not_found' }, head);
+    } catch {
+      if (!res.headersSent) return json(res, 500, { error: 'internal_error' }, head);
+      res.destroy();
+    }
+  });
+  return server;
+}
+
+if (require.main === module) {
+  try {
+    const config = configFromEnv(process.env);
+    const port = Number(process.env.PORT || 7000);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT non valida');
+    const server = createServer(config);
+    server.listen(port, '0.0.0.0', () => console.log('[startup] HelloView ' + VERSION + ' listening on port ' + port + ' (' + (config.demo ? 'demo' : 'production') + ', ' + config.registry.size + ' registered media IDs)'));
+  } catch (error) {
+    console.error('[startup] ' + error.message);
+    process.exitCode = 1;
+  }
+}
+module.exports = { createServer, getManifest, validId, loadRegistry, configFromEnv, getStreams };

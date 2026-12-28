@@ -1,99 +1,87 @@
-# Eugenio Private Addon
+# HelloView Native 3.0
 
-Addon Stremio **stream-only** minimale per film, con playback esterno via `externalUrl`.
+Addon Stremio per riprodurre **contenuti autorizzati** direttamente nel player integrato, senza browser esterno. Supporta film e singoli episodi, con risposte native `streams[].url` per video HTTPS MP4/HLS; la compatibilità HLS dipende dal client.
 
-## Architettura finale
-- Manifest minimale (`stream` only).
-- Nessun catalog custom.
-- Nessun meta handler.
-- Unico handler: `defineStreamHandler`.
-- Lookup diretto solo per IMDb ID (`tt...`).
-- Nessun TMDB.
-- Nessun matching titolo/anno/original title.
-- Nessun fallback metadata.
-- Nessuna deduplica sofisticata.
+La versione precedente puntava a pagine web tramite `externalUrl`. Non è possibile convertire una pagina HTML in un video semplicemente cambiando la proprietà. La versione 3.0 non include scraping, estrazione di player terzi, proxy di contenuti o meccanismi di aggiramento delle protezioni. Occorre disporre di link video diretti che si è autorizzati a distribuire.
 
-## Manifest
-- `id`: `com.eugenio.privateaddon`
-- `version`: `2.0.0`
-- `name`: `Eugenio Private Addon`
-- `description`: `Private Stremio addon for external playback`
-- `resources`: `["stream"]`
-- `types`: `["movie"]`
-- `idPrefixes`: `["tt"]`
-- `catalogs`: `[]`
+## Avvio
 
-## Sorgente dati
-L’addon usa solo file JSON locali nella repo:
-1. **Primario**: tutti i file `streams_part_*.json`
-2. **Fallback opzionale**: `streams.json` (solo se non ci sono file parte)
+Richiede Node.js >= 18, senza dipendenze esterne.
 
-### Regole loader
-- Cerca file con pattern `streams_part_XX.json`.
-- Merge semplice delle chiavi `movieStreams`.
-- Se lo stesso IMDb ID compare in più file, concatena gli array.
-- `authorizedIndex` viene ignorato completamente anche se presente.
-
-## Formato richiesto
-Ogni file deve contenere `movieStreams` nel formato seguente:
-
-```json
-{
-  "movieStreams": {
-    "tt1254207": [
-      {
-        "title": "Big Buck Bunny - External Player",
-        "externalUrl": "https://example.com/external/movie/1254207"
-      }
-    ]
-  }
-}
-```
-
-## Comportamento stream handler
-Per ogni richiesta `stream`:
-1. legge `args.id` come IMDb ID
-2. prende `movieStreams[imdbId]`
-3. applica sanitizzazione minima
-4. risponde:
-   - `{ streams: [{ title, externalUrl }] }` se trova risultati validi
-   - `{ streams: [] }` altrimenti
-
-## Sanitizzazione stream
-Accetta solo item con:
-- `title` valido (stringa non vuota)
-- `externalUrl` valido (`http/https`)
-
-Scarta:
-- item malformati
-- item con `url`
-- item senza `externalUrl`
-
-`behaviorHints` viene mantenuto solo se è un oggetto valido.
-
-## Logging minimale
-Log essenziali:
-- startup
-- numero file parte trovati
-- IMDb richiesto
-- hit/miss
-- numero stream restituiti
-
-## Avvio locale
 ```bash
-npm install
+npm test
 npm start
 ```
 
-Manifest locale:
-- `http://localhost:7000/manifest.json`
+Manifest: `http://localhost:7000/manifest.json`. Health check: `/healthz`.
 
-## Deploy Render
-La compatibilità con Render resta invariata:
-- nessun Express
-- nessun database
-- nessun frontend
-- file JSON letti dal filesystem della repo deployata (`__dirname`)
+### Collaudo nativo (modalità demo)
 
-Manifest deploy:
-- `https://<service-name>.onrender.com/manifest.json`
+```bash
+ENABLE_DEMO=true npm start
+```
+
+Su Windows PowerShell:
+
+```powershell
+$env:ENABLE_DEMO = "true"
+npm start
+```
+
+Installa in Stremio `http://localhost:7000/manifest.json` sullo stesso dispositivo. La demo ha ID autonomo `com.eugenio.helloview.native.demo` e cataloghi "HelloView Native — Film" e "HelloView Native — Serie TV", senza sovrascrivere l'addon precedente.
+
+Le tre clip originali create per il collaudo sono MP4/H.264, 320×180, 75 secondi, senza audio. Contengono un timer visibile e supportano richieste HTTP Range per verificare seek. Per un server remoto imposta `PUBLIC_BASE_URL` con l'origine HTTPS del servizio; su Render viene utilizzata automaticamente `RENDER_EXTERNAL_URL` se presente.
+
+Checklist manuale client (non sostituita dai test automatici):
+1. Aprire il film di prova, selezionare la sorgente e verificare l'apertura del player nativo senza browser.
+2. Avanzare al secondo 45 e verificare il corretto seek.
+3. Guardare fino a circa 00:45, uscire e controllare il comportamento di "Continua a guardare" alla riapertura.
+4. Aprire la serie, riprodurre i due episodi distinti e verificare la selezione del successivo.
+5. Ripetere sul client desktop e sul client TV/mobile di interesse.
+
+L'addon restituisce ID stabili e URL distinti per episodio; il salvataggio del progresso e le funzionalità del player dipendono da Stremio, dal client e dall'account. Non vengono memorizzati dati personali nell'addon.
+
+### Configurazione produzione
+
+La modalità produzione è stream-only, mantiene l'ID `com.eugenio.vixsrc` per la migrazione e utilizza i metadati dei cataloghi già presenti in Stremio. Non richiede TMDB, non contiene chiavi API e non converte gli ID tramite chiamate remote: la sorgente registrata deve corrispondere direttamente all'ID ricevuto.
+
+Imposta **una sola** tra:
+- `AUTHORIZED_STREAMS_JSON`: un array JSON di sorgenti dirette autorizzate.
+- `AUTHORIZED_STREAMS_FILE`: percorso locale di un file JSON con lo stesso formato; il file `authorized-streams.json` è ignorato da Git.
+
+Esempio (URL e ID puramente dimostrativi, **non sono sorgenti reali**):
+
+```json
+[
+  { "type": "movie", "id": "tt90000001", "url": "https://media.example.org/owned/movie.mp4", "name": "1080p" },
+  { "type": "series", "id": "tt90000002:1:1", "url": "https://media.example.org/owned/episode-1.mp4", "name": "1080p", "bingeGroup": "my-series" },
+  { "type": "series", "id": "tt90000002:1:2", "url": "https://media.example.org/owned/episode-2.m3u8", "name": "1080p", "bingeGroup": "my-series" }
+]
+```
+
+Supporta anche `tmdb:123` per un film oppure `tmdb:123:1:2` per un episodio. Specificare tutte le forme di ID effettivamente utilizzate dal catalogo; possono essere registrate più qualità per lo stesso ID. Gli URL devono usare HTTPS, terminare in `.mp4` o `.m3u8`, ed essere realmente accessibili e compatibili con il client. Nessun fallback verso pagine web: un ID sconosciuto restituisce `{"streams":[]}`.
+
+**Sicurezza:** gli endpoint dell'addon sono pubblici. Non includere URL con credenziali, token riservati o collegamenti privati a contenuti senza un'apposita architettura di autorizzazione. La chiave TMDB presente nella cronologia della versione precedente va revocata/rigenerata dal titolare.
+
+## Render: staging prima del deploy
+
+La versione 2 rimane online fino al collaudo e alla configurazione effettiva delle sorgenti autorizzate.
+Per provare la demo senza sovrascriverla, creare un servizio di staging sulla branch della versione 3 (oppure eseguirla in locale) con:
+- Build: `npm install`
+- Start: `npm start`
+- Health check: `/healthz`
+- Environment: `ENABLE_DEMO=true`
+
+Il manifest HTTPS di staging permette di installare l'addon demo. In produzione, impostare `ENABLE_DEMO=false` (o rimuoverlo), configurare le sorgenti e distribuire solo dopo il collaudo. Il piano Free può impiegare tempo a riattivarsi dopo inattività.
+
+## Protocollo e test
+
+- `GET /manifest.json`: manifest Stremio.
+- `GET /stream/{movie|series}/{id}.json`: fonti native dirette.
+- Solo demo: cataloghi, metadati dei video e media MP4 con Range.
+- `GET /healthz`: stato e versione senza dati sensibili.
+- CORS e convalida rigida di ID e configurazione.
+
+`npm test`: 9 test di integrazione HTTP e validazione, senza richieste a servizi video esterni. Il test copre manifest, film, episodi, IMDb/TMDB, ID errati, configurazione non valida, cataloghi demo, Range e preflight.
+
+Riferimento: [Stremio Addon Protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md) e [Stream Object](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/stream.md).
