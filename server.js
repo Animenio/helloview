@@ -216,6 +216,45 @@ function normalizeBase(value, port) {
   return url.origin;
 }
 
+// The adapter fixture is separate from the Stremio manifest and stream routes.
+// Only the three original demo clips are allowed; never accept an external URL.
+const adapterDir = path.join(__dirname, 'demo', 'adapter');
+const adapterIds = Object.freeze({ movie: 1001, 'episode-1': 1002, 'episode-2': 1003 });
+function adapterResponse(res, url, head) {
+  const pathname = url.pathname;
+  if (pathname === '/adapter-demo/status' && !url.search) {
+    return json(res, 200, { ok: true, adapterVersion: '4.1', media: 'synthetic', seek: [-30, -10, 10, 30], events: 'PLAYER_EVENT' }, head);
+  }
+  let body, contentType, csp;
+  if (pathname === '/adapter-demo/player.js' && !url.search) {
+    body = fs.readFileSync(path.join(adapterDir, 'player.js'), 'utf8');
+    contentType = 'application/javascript; charset=utf-8';
+  } else if (pathname === '/adapter-demo/player') {
+    const clip = url.searchParams.get('clip'), raw = url.searchParams.get('startAt');
+    if ([...url.searchParams].length !== 2 || !Object.hasOwn(adapterIds, clip) ||
+      typeof raw !== 'string' || !/^\d{1,2}(?:\.\d{1,3})?$/.test(raw) || Number(raw) > 75) {
+      return json(res, 400, { error: 'invalid_demo_clip' }, head);
+    }
+    body = fs.readFileSync(path.join(adapterDir, 'player.html'), 'utf8')
+      .replace('__CLIP__', clip).replace('__VIDEO_ID__', String(adapterIds[clip])).replace('__START_AT__', String(Number(raw)));
+    contentType = 'text/html; charset=utf-8';
+    csp = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; connect-src 'none'";
+  } else if (pathname === '/adapter-demo/console' && !url.search) {
+    const script = fs.readFileSync(path.join(adapterDir, 'console.js'), 'utf8');
+    body = fs.readFileSync(path.join(adapterDir, 'console.html'), 'utf8')
+      .replace('__MOVIE_MS__', '0').replace('__EPISODE_ONE_MS__', '0').replace('__EPISODE_TWO_MS__', '0').replace('<!-- PLAYER_SCRIPT -->', () => script);
+    contentType = 'text/html; charset=utf-8';
+    // The local WebView2 host and the browser console share the exact same CSP
+    // and parent script; the public console has no native host or credentials.
+  } else {
+    return json(res, 404, { error: 'not_found' }, head);
+  }
+  const headers = { 'Content-Type': contentType, 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()' };
+  if (csp) headers['Content-Security-Policy'] = csp;
+  res.writeHead(200, headers);
+  res.end(head ? undefined : body);
+}
+
 function createServer({ registry = new Map(), providers = [], dynamicProviders = [], demo = false, publicBase = '' } = {}) {
   const manifest = getManifest(demo);
   const configuredOrigin = publicBase ? normalizeBase(publicBase) : '';
@@ -235,7 +274,11 @@ function createServer({ registry = new Map(), providers = [], dynamicProviders =
       return json(res, 405, { error: 'method_not_allowed' }, head);
     }
     try {
-      const pathname = new URL(req.url, 'http://localhost').pathname;
+      const url = new URL(req.url, 'http://localhost');
+      const pathname = url.pathname;
+      if (pathname.startsWith('/adapter-demo/')) {
+        return demo ? adapterResponse(res, url, head) : json(res, 404, { error: 'not_found' }, head);
+      }
       if (pathname === '/healthz') return json(res, 200, { ok: true, version: VERSION, mode: demo ? 'demo' : 'production' }, head);
       if (pathname === '/manifest.json') return json(res, 200, manifest, head);
       if (demo && pathname.startsWith('/demo-media/')) {
