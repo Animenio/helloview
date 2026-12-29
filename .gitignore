@@ -1,4 +1,6 @@
 node_modules/
-.DS_Store
-npm-debug.log*
 .env
+.env.*
+authorized-streams.json
+authorized-hls-providers.json
+authorized-dynamic-hls.json

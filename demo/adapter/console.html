@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="it"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0ndLqbFmIhCx+M+2l6FSLQdifk51eA9EzI4N65EZ1A0='; style-src 'unsafe-inline'; frame-src https://helloview-native-demo.onrender.com/adapter-demo/player; form-action 'none'; base-uri 'none'; connect-src 'none'">
+<title>HelloView 4.1 — adattatore WebView2</title>
+<meta id="resume-data" data-movie="__MOVIE_MS__" data-episode-one="__EPISODE_ONE_MS__" data-episode-two="__EPISODE_TWO_MS__">
+<style>
+:root{color-scheme:dark;font-family:Segoe UI,system-ui,sans-serif;background:#101316;color:#f3f5f8}*{box-sizing:border-box}body{margin:0;height:100dvh;min-height:320px;display:flex;flex-direction:column;padding:14px;gap:12px}header,footer,.controls{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1{font-size:18px;margin:0;font-weight:600}select,button{background:#242a33;color:#f3f5f8;border:1px solid #444d5c;border-radius:8px;padding:10px;font:inherit}button{cursor:pointer;min-width:72px}button:hover:not(:disabled){background:#394452}button:disabled{opacity:.42;cursor:default}#reload{min-width:auto}#viewport{flex:1;min-height:0;border-radius:10px;overflow:hidden;background:#050608;display:flex}iframe{width:100%;height:100%;border:0}progress{width:100%;height:6px;accent-color:#e4c978}footer{color:#b6bdc9;font-size:13px}#position{font-variant-numeric:tabular-nums;color:#eef0f3} .controls{justify-content:center;gap:10px}label{font-size:13px;color:#b6bdc9}button:focus-visible,select:focus-visible{outline:2px solid #e4c978;outline-offset:3px}
+</style></head><body>
+<header><h1>HelloView 4.1 · Lettore incorporato</h1><label>Contenuto <select id="clip"><option value="movie">Film dimostrativo</option><option value="episode-1">Serie — S1 E1</option><option value="episode-2">Serie — S1 E2</option></select></label><button id="reload">Ricarica</button></header>
+<div id="viewport"></div>
+<progress id="progress" max="100" value="0" aria-label="Avanzamento"></progress>
+<div class="controls"><button id="jump-30" disabled aria-label="Indietro 30 secondi">−30 s</button><button id="jump-10" disabled aria-label="Indietro 10 secondi">−10 s</button><button id="jump10" disabled aria-label="Avanti 10 secondi">+10 s</button><button id="jump30" disabled aria-label="Avanti 30 secondi">+30 s</button></div>
+<footer><span id="status" role="status">Caricamento…</span><span id="position">00:00 / --:--</span></footer>
+<script><!-- PLAYER_SCRIPT --></script></body></html>
