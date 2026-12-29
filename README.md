@@ -186,3 +186,14 @@ Riferimento: [Stremio Addon Protocol](https://github.com/Stremio/stremio-addon-s
 ### HelloView 4.1 — embedded-player adapter fixture (demo only)
 
 `/adapter-demo/status` and `/adapter-demo/console` provide an additive test fixture for the separate WebView2 4.1 branch. The embedded player sends read-only `PLAYER_EVENT` playback telemetry of our three original synthetic clips. Its additional `HV_DEMO_COMMAND` protocol (four discrete relative jumps and pause) is implemented by this fixture, not provided or claimed by VixSrc. The browser console persists only its own synthetic VOD positions locally. The script and CSP are shared verbatim with the Windows branch; only the public fixture URLs may be framed. No VixSrc media is accessed, no live third-party media integration or Stremio cloud account syncing is implemented in the adapter. The existing 3.2 manifest, stream routes, native playback, and production configuration remain unchanged. The new routes are disabled when `ENABLE_DEMO` is false. Run `npm test` to verify the additional HTTP and player-command contracts.
+
+### 4.2 — handoff of the existing external-player link
+
+The demo catalog additionally returns an `externalUrl` stream for each of the
+three original silent fixtures. Its URL is the existing fixed
+`/adapter-demo/player?clip=…&startAt=0` page. The two native HLS/MP4 options
+retain their original URLs and order. The 4.2 experimental Stremio Web host
+can select this link internally, without deriving a media URL or extracting
+a playlist; stock Stremio may still open it externally. This entry exists
+only for the original demo IDs and only in demo mode. No new production
+provider, VixSrc integration, or third-party media route is introduced.

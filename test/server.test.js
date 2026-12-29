@@ -119,19 +119,27 @@ test('demo has separate manifest, two catalogs, episode metadata and native vide
     assert.deepEqual(movieStream.streams.map(s => s.url), [
       'https://demo.example.org/demo-media/hls/movie/index.m3u8',
       'https://demo.example.org/demo-media/movie.mp4',
+      undefined,
     ]);
     assert.deepEqual(first.streams.map(s => s.url), [
       'https://demo.example.org/demo-media/hls/episode-1/index.m3u8',
       'https://demo.example.org/demo-media/episode-1.mp4',
+      undefined,
     ]);
     assert.deepEqual(second.streams.map(s => s.url), [
       'https://demo.example.org/demo-media/hls/episode-2/index.m3u8',
       'https://demo.example.org/demo-media/episode-2.mp4',
+      undefined,
     ]);
     assert.equal(first.streams[0].behaviorHints.bingeGroup, second.streams[0].behaviorHints.bingeGroup);
     assert.equal(first.streams[1].behaviorHints.bingeGroup, second.streams[1].behaviorHints.bingeGroup);
     assert.notEqual(first.streams[0].behaviorHints.bingeGroup, first.streams[1].behaviorHints.bingeGroup);
-    assert.ok([...movieStream.streams, ...first.streams, ...second.streams].every(s => !Object.hasOwn(s, 'externalUrl')));
+    for (const [result, clip] of [[movieStream,'movie'],[first,'episode-1'],[second,'episode-2']]) {
+      assert.ok(result.streams.slice(0,2).every(s => !Object.hasOwn(s, 'externalUrl')));
+      assert.equal(result.streams[2].externalUrl, 'https://demo.example.org/adapter-demo/player?clip=' + clip + '&startAt=0');
+      assert.ok(!Object.hasOwn(result.streams[2], 'url'));
+    }
+    assert.equal(first.streams[2].behaviorHints.bingeGroup, second.streams[2].behaviorHints.bingeGroup);
     assert.deepEqual(await body(base, '/stream/movie/tt90000001.json'), { streams: [] });
   });
 });

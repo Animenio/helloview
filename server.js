@@ -151,7 +151,16 @@ async function getStreams(type, id, options) {
       // Preserve the selected transport for the next episode.
       mp4.behaviorHints = { bingeGroup: 'helloview-demo:series:mp4' };
     }
-    return { streams: [...hls, mp4] };
+    // The existing original silent synthetic fixture is also available
+    // through the same externalUrl contract used by ordinary Stremio addons.
+    // The 4.2 client can route this exact validated player page internally.
+    const embedded = {
+      name: 'HelloView Native Demo — Player incorporato 4.2',
+      description: 'Player originale del progetto · solo video sintetico',
+      externalUrl: options.base + '/adapter-demo/player?clip=' + asset + '&startAt=0',
+    };
+    if (type === 'series') embedded.behaviorHints = { bingeGroup: 'helloview-demo:series:embed' };
+    return { streams: [...hls, mp4, embedded] };
   }
   if (!validId(type, id)) return { streams: [] };
   const nativeProviders = (options.providers || []).map(provider => provider.resolve(type, id));

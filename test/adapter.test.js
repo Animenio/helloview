@@ -26,7 +26,7 @@ test('malformed, arbitrary URLs, invalid times, unknown and duplicate query fiel
 test('console embeds exact parent script and CSP hash, preserves old demo manifest/streams',async()=>withServer(true,async base=>{
   const r=await fetch(base+'/adapter-demo/console');assert.equal(r.status,200);const h=await r.text();const js=fs.readFileSync(path.join(demoDir,'console.js'),'utf8');const hash=createHash('sha256').update(js).digest('base64');assert.ok(h.includes("script-src 'sha256-"+hash+"'"));assert.ok(h.includes(js));assert.ok(h.includes('data-episode-two="0"'));
   const manifest=await(await fetch(base+'/manifest.json')).json();assert.equal(manifest.version,'3.2.0');assert.equal(manifest.id,'com.eugenio.helloview.native.demo');
-  const s=await(await fetch(base+'/stream/movie/helloview-demo%3Amovie.json')).json();assert.equal(s.streams.length,2);
+  const s=await(await fetch(base+'/stream/movie/helloview-demo%3Amovie.json')).json();assert.equal(s.streams.length,3);assert.ok(s.streams[2].externalUrl.endsWith('/adapter-demo/player?clip=movie&startAt=0'));
 }));
 test('adapter pages and fixture status are inaccessible in production',async()=>withServer(false,async base=>{
   for(const endpoint of ['status','console','player.js','player?clip=movie&startAt=0'])assert.equal((await fetch(base+'/adapter-demo/'+endpoint)).status,404);

@@ -135,7 +135,8 @@ test('demo uses the same HLS provider module, preserves old IDs and bingeGroup, 
     assert.equal(first[0].behaviorHints.bingeGroup, 'helloview-demo:series:hls');
     assert.equal(second[0].behaviorHints.bingeGroup, 'helloview-demo:series:hls');
     assert.equal(first[1].behaviorHints.bingeGroup, 'helloview-demo:series:mp4');
-    assert.equal(first.length, 2);
+    assert.equal(first.length, 3);
+    assert.ok(first[2].externalUrl.endsWith("/adapter-demo/player?clip=episode-1&startAt=0"));
     assert.ok(first[1].url.endsWith('/episode-1.mp4'));
   });
 });

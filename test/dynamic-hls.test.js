@@ -249,7 +249,7 @@ test('demo uses dynamic fixture and preserves media URLs and autoplay after cach
   assert.notEqual(one.url, two.url);
   const dynamicProviders = loadDynamicProviders([config], { fetchImpl: async () => { calls++; throw Error(); } });
   await withServer({ demo: true, publicBase: base, dynamicProviders }, async live => {
-    assert.equal((await requestStreams(live, demoMovie)).length, 2);
+    assert.equal((await requestStreams(live, demoMovie)).length, 3);
     assert.deepEqual(await requestStreams(live, movie), []);
     assert.equal((await requestStreams(live, demoEp2))[0].url, two.url);
   });
